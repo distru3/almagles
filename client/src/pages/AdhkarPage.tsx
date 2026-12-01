@@ -13,13 +13,10 @@ import {
   ArrowRight,
   ListChecks,
   CheckCircle2,
-  BellRing,
 } from 'lucide-react';
 import { ADHKAR_DATA } from '../lib/adhkarData';
 import OrnateDivider from '../components/adhkar/OrnateDivider';
 import DhikrCounter from '../components/adhkar/DhikrCounter';
-import AdhkarReminderCard from '../components/adhkar/AdhkarReminderCard';
-import { fetchServerAdhkarPrefs } from '../lib/adhkarReminders';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import type { MyTask, MyTasks } from '../lib/types';
@@ -74,7 +71,6 @@ export default function AdhkarPage() {
   const [userTasks, setUserTasks] = useState<MyTask[]>([]);
   const [taskUpdatedToast, setTaskUpdatedToast] = useState<string | null>(null);
   const [syncingTask, setSyncingTask] = useState(false);
-  const [showRemindersModal, setShowRemindersModal] = useState(false);
 
   // Font size cycle matching PostPage
   const cycleTextSize = () => {
@@ -103,12 +99,6 @@ export default function AdhkarPage() {
   useEffect(() => {
     void loadMemberTasks();
   }, [loadMemberTasks]);
-
-  // Keep «تنبيهات أوقات الأذكار» timed for the city and time zone this device is in,
-  // even if the member never reopens the reminders card.
-  useEffect(() => {
-    if (user) void fetchServerAdhkarPrefs();
-  }, [user]);
 
   // Find matching task for current active adhkar
   const matchingTask = useMemo(() => {
@@ -334,16 +324,6 @@ export default function AdhkarPage() {
 
           <button
             type="button"
-            onClick={() => setShowRemindersModal(true)}
-            className="inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs font-bold text-fg-2 shadow-2xs transition hover:bg-surface-2 hover:text-fg"
-            title="ضبط تنبيهات مواعيد الأذكار"
-          >
-            <BellRing className="h-3.5 w-3.5 text-accent" />
-            <span className="hidden sm:inline">التذكير بالأذكار</span>
-          </button>
-
-          <button
-            type="button"
             onClick={handleReset}
             className="inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs font-bold text-muted transition hover:bg-surface-2 hover:text-fg"
             title="إعادة ضبط العدادات"
@@ -397,23 +377,6 @@ export default function AdhkarPage() {
           </button>
         </div>
       </div>
-
-      {/* Adhkar Reminders Settings Modal */}
-      {showRemindersModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs animate-in fade-in duration-200"
-          onClick={() => setShowRemindersModal(false)}
-        >
-          <div
-            className="relative w-full max-w-lg"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <AdhkarReminderCard onClose={() => setShowRemindersModal(false)} />
-          </div>
-        </div>
-      )}
 
       {/* The Adhkar Card Container */}
       <article className="mx-auto max-w-[860px] rounded-2xl sm:rounded-3xl border border-line-strong/80 bg-surface/95 p-4 sm:p-8 md:p-10 shadow-xs">

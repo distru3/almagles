@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { MapPin, MoonStar } from 'lucide-react';
 import { METHODS, formatClock, nightOf, type Place } from '../../lib/prayerTimes';
-import { syncAdhkarPlace } from '../../lib/adhkarReminders';
 import PlacePicker from '../PlacePicker';
 
 /**
@@ -15,11 +14,6 @@ export default function QiyamTimes({ day, place, onPlace }: { day: string; place
   const now = Date.now();
   const inLastThird = now >= night.lastThird.getTime() && now < night.fajr.getTime();
 
-  // The adhkar reminders follow the same city, so tell the server too.
-  const choose = (p: Place) => {
-    onPlace(p);
-    void syncAdhkarPlace(p);
-  };
 
   const steps = [
     { label: 'العشاء', at: night.isha },
@@ -51,7 +45,7 @@ export default function QiyamTimes({ day, place, onPlace }: { day: string; place
           {editing ? 'تم' : 'تغيير المدينة'}
         </button>
       </div>
-      {editing && <PlacePicker place={place} onPlace={choose} />}
+      {editing && <PlacePicker place={place} onPlace={onPlace} />}
     </div>
   );
 }
