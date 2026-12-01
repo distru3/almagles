@@ -45,9 +45,8 @@ app.use(
             // Link-preview images come from whatever site a post links to.
             imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
             mediaSrc: ["'self'", 'blob:', 'https://res.cloudinary.com'],
-            // Videos upload straight from the browser to Cloudinary; the «رحلة العلم»
-            // reader (pdf.js) downloads a lesson's PDF from Cloudinary to draw its pages.
-            connectSrc: ["'self'", 'https://api.cloudinary.com', 'https://res.cloudinary.com'],
+            // Videos upload straight from the browser to Cloudinary.
+            connectSrc: ["'self'", 'https://api.cloudinary.com'],
             frameSrc: ['https://www.youtube-nocookie.com'],
             // The video compressor runs a tiny timer worker from a blob: URL.
             workerSrc: ["'self'", 'blob:'],

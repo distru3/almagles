@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Coffee, FileText, Library, Pencil, Plus, Trash2, Upload, Users, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Coffee, Library, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import type { LearningItem, LearningKind } from '../../lib/types';
 import { gregorianLong, hijriDate, todayISO } from '../../lib/dates';
 import { KINDS, KIND_ORDER, WEEK_HEAD, arNumber, dayNumber, hijriMonthLabel, isRestDay, lessonsLabel, monthGrid, monthLabel, monthOf, monthRange, shiftIso, shiftMonth } from '../../lib/learning';
 import { confirmDiscard, markDirty, saveAll, useUnsavedGuard } from '../../lib/unsaved';
-import { formatBytes } from '../../lib/video';
 import Spinner from '../Spinner';
 import LearnerReminders from './LearnerReminders';
 
@@ -16,25 +15,6 @@ const MAX_BULK = 120;
 const chip = (on: boolean) =>
   `min-h-10 rounded-full border px-4 font-display text-sm transition ${on ? 'border-accent bg-accent-soft text-accent' : 'border-line-strong text-fg-2 hover:border-accent'}`;
 
-/** A PDF as POST /learning/files returns it. */
-interface FileInfo {
-  publicId: string;
-  url: string;
-  name: string | null;
-  bytes: number | null;
-  pages: number | null;
-}
-const fileOf = (i: LearningItem): FileInfo | null =>
-  i.filePublicId && i.fileUrl ? { publicId: i.filePublicId, url: i.fileUrl, name: i.fileName, bytes: i.fileBytes, pages: i.filePages } : null;
-const filePayload = (f: FileInfo | null) => ({
-  filePublicId: f?.publicId ?? null,
-  fileUrl: f?.url ?? null,
-  fileName: f?.name ?? null,
-  fileBytes: f?.bytes ?? null,
-  filePages: f?.pages ?? null,
-});
-const pageNumber = (s: string) => (Number(s) >= 1 ? Math.round(Number(s)) : null);
-
 interface Draft {
   date: string;
   kind: LearningKind;
@@ -42,9 +22,6 @@ interface Draft {
   source: string;
   portion: string;
   linkUrl: string;
-  file: FileInfo | null;
-  startPage: string;
-  endPage: string;
   description: string;
   minutes: string;
   points: number;
@@ -56,14 +33,11 @@ const draftOf = (i: LearningItem): Draft => ({
   source: i.source ?? '',
   portion: i.portion ?? '',
   linkUrl: i.linkUrl ?? '',
-  file: fileOf(i),
-  startPage: i.startPage ? String(i.startPage) : '',
-  endPage: i.endPage ? String(i.endPage) : '',
   description: i.description ?? '',
   minutes: i.minutes ? String(i.minutes) : '',
   points: i.points,
 });
-const emptyDraft = (date: string): Draft => ({ date, kind: 'reading', title: '', source: '', portion: '', linkUrl: '', file: null, startPage: '', endPage: '', description: '', minutes: '', points: 15 });
+const emptyDraft = (date: string): Draft => ({ date, kind: 'reading', title: '', source: '', portion: '', linkUrl: '', description: '', minutes: '', points: 15 });
 const payloadOf = (d: Draft) => ({
   date: d.date,
   kind: d.kind,
@@ -71,105 +45,10 @@ const payloadOf = (d: Draft) => ({
   source: d.source.trim() || null,
   portion: d.portion.trim() || null,
   linkUrl: d.linkUrl.trim() || null,
-  ...filePayload(d.file),
-  startPage: d.file ? pageNumber(d.startPage) : null,
-  endPage: d.file ? pageNumber(d.endPage) : null,
   description: d.description.trim() || null,
   minutes: Number(d.minutes) > 0 ? Math.round(Number(d.minutes)) : null,
   points: d.points,
 });
-
-/** Best effort: the server deletes it only if no lesson uses it. */
-function discardFile(publicId: string) {
-  void api(`/learning/files/${publicId.split('/').map(encodeURIComponent).join('/')}`, { method: 'DELETE' }).catch(() => {});
-}
-
-/**
- * «إرفاق ملف PDF»: uploads at once, attaches when the lesson is saved. Files
- * uploaded here but not kept (replaced, removed, the form left) are thrown away.
- */
-function PdfField({ value, onChange }: { value: FileInfo | null; onChange: (f: FileInfo | null) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const uploaded = useRef<string[]>([]);
-  const uid = useId();
-
-  useEffect(
-    () => () => {
-      for (const id of uploaded.current) discardFile(id);
-    },
-    [],
-  );
-
-  const pick = async (file: File) => {
-    setError(null);
-    if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
-      setError('اختر ملفًا بصيغة PDF');
-      return;
-    }
-    setBusy(true);
-    try {
-      const body = new FormData();
-      body.append('file', file);
-      const res = await api<{ file: FileInfo }>('/learning/files', { method: 'POST', body });
-      uploaded.current.push(res.file.publicId);
-      onChange(res.file);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'تعذّر رفع الملف — حاول مرة أخرى');
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = '';
-    }
-  };
-
-  return (
-    <div>
-      <span className="label">ملف للقراءة داخل الموقع (PDF)</span>
-      {value ? (
-        <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-2.5">
-          <FileText className="h-5 w-5 shrink-0 text-accent" aria-hidden="true" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-display text-sm text-fg">{value.name ?? 'ملف PDF'}</span>
-            <span className="block text-xs text-muted">
-              {value.pages ? `${arNumber.format(value.pages)} صفحة` : 'PDF'}
-              {value.bytes ? ` · ${formatBytes(value.bytes)}` : ''}
-            </span>
-          </span>
-          <button type="button" className="btn-outline !min-h-10 !px-3 !text-sm" disabled={busy} onClick={() => input.current?.click()}>
-            استبدال
-          </button>
-          <button type="button" aria-label="إزالة الملف" className="flex h-10 w-10 items-center justify-center rounded-full text-fg-2 hover:bg-danger-soft hover:text-danger" onClick={() => onChange(null)}>
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      ) : (
-        <button type="button" className="btn-outline !min-h-10 !text-sm" disabled={busy} onClick={() => input.current?.click()}>
-          <Upload className="h-4 w-4" aria-hidden="true" />
-          {busy ? 'جارٍ رفع الملف…' : 'إرفاق ملف PDF'}
-        </button>
-      )}
-      <input
-        ref={input}
-        id={`pdf-${uid}`}
-        type="file"
-        accept="application/pdf,.pdf"
-        className="sr-only"
-        tabIndex={-1}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void pick(f);
-        }}
-      />
-      {busy && value && <p className="mt-1 text-xs text-muted">جارٍ رفع الملف الجديد…</p>}
-      {error && (
-        <p role="alert" className="mt-1 text-sm text-danger">
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
 
 function KindPicker({ value, onChange }: { value: LearningKind; onChange: (k: LearningKind) => void }) {
   return (
@@ -264,33 +143,10 @@ function ItemForm({ initial, dirtyKey, onSubmit, onCancel }: { initial: Draft; d
       </div>
       <div>
         <label className="label" htmlFor={id('link')}>
-          الرابط (يوتيوب، كتاب PDF، مقالة…)
+          الرابط (يوتيوب، كتاب، مقالة…)
         </label>
         <input id={id('link')} dir="ltr" className="input" value={draft.linkUrl} maxLength={2000} onChange={(e) => set({ linkUrl: e.target.value })} placeholder="https://youtu.be/…" />
       </div>
-      <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-        <PdfField value={draft.file} onChange={(file) => set({ file })} />
-        {draft.file && (
-          <div className="flex gap-3">
-            <div>
-              <label className="label" htmlFor={id('page')}>
-                من صفحة
-              </label>
-              <input id={id('page')} type="number" min={1} inputMode="numeric" className="input w-28" value={draft.startPage} onChange={(e) => set({ startPage: e.target.value })} placeholder="١" />
-            </div>
-            <div>
-              <label className="label" htmlFor={id('end-page')}>
-                إلى صفحة
-              </label>
-              <input id={id('end-page')} type="number" min={1} inputMode="numeric" className="input w-28" value={draft.endPage} onChange={(e) => set({ endPage: e.target.value })} placeholder="٢٠" />
-            </div>
-          </div>
-        )}
-      </div>
-      {draft.file && (
-        // Without the last page, reading part of the lesson can't be measured and the member picks «ربعه / نصفه / أكثره».
-        <p className="-mt-1 text-xs text-muted">بصفحتي البداية والنهاية يُحسب ما قرأه الأخ إن لم يُتمّ الدرس، فينال نصيبه من النقاط.</p>
-      )}
       <div>
         <label className="label" htmlFor={id('desc')}>
           توجيه للإخوة (اختياري)
@@ -356,9 +212,6 @@ function BookPlan({ onDone, onCancel }: { onDone: (count: number) => void; onCan
   const [start, setStart] = useState(() => shiftIso(todayISO(), 1));
   const [skip, setSkip] = useState<number[]>([]);
   const [linkUrl, setLinkUrl] = useState('');
-  const [file, setFile] = useState<FileInfo | null>(null);
-  /** The page of the file where «from» begins — a book's page 1 is rarely the PDF's. */
-  const [fileStart, setFileStart] = useState('');
   const [minutes, setMinutes] = useState('');
   const [points, setPoints] = useState(15);
   const [busy, setBusy] = useState(false);
@@ -370,18 +223,17 @@ function BookPlan({ onDone, onCancel }: { onDone: (count: number) => void; onCan
     const b = Math.floor(Number(to));
     const step = Math.floor(Number(per));
     if (!title.trim() || !(a >= 1) || !(b >= a) || !(step >= 1) || !start) return [];
-    const out: { date: string; portion: string; startPage: number | null; endPage: number | null }[] = [];
-    const first = pageNumber(fileStart) ?? a;
+    const out: { date: string; portion: string }[] = [];
     let day = start;
     for (let n = a; n <= b && out.length <= MAX_BULK; n += step) {
       while (isRestDay(day) || skip.includes(new Date(`${day}T12:00:00`).getDay())) day = shiftIso(day, 1);
       const end = Math.min(b, n + step - 1);
       const [x, y] = [arNumber.format(n), arNumber.format(end)];
-      out.push({ date: day, portion: n === end ? UNITS[unit].one(x) : UNITS[unit].many(x, y), startPage: file && unit === 'page' ? first + (n - a) : null, endPage: file && unit === 'page' ? first + (end - a) : null });
+      out.push({ date: day, portion: n === end ? UNITS[unit].one(x) : UNITS[unit].many(x, y) });
       day = shiftIso(day, 1);
     }
     return out;
-  }, [title, from, to, per, start, skip, unit, file, fileStart]);
+  }, [title, from, to, per, start, skip, unit]);
 
   const create = async () => {
     if (plan.length === 0) {
@@ -399,7 +251,7 @@ function BookPlan({ onDone, onCancel }: { onDone: (count: number) => void; onCan
       await api('/learning/items/bulk', {
         method: 'POST',
         body: {
-          items: plan.map((p) => ({ date: p.date, kind, title: title.trim(), source: source.trim() || null, portion: p.portion, linkUrl: linkUrl.trim() || null, ...filePayload(file), startPage: p.startPage, endPage: p.endPage, minutes: m, points })),
+          items: plan.map((p) => ({ date: p.date, kind, title: title.trim(), source: source.trim() || null, portion: p.portion, linkUrl: linkUrl.trim() || null, minutes: m, points })),
         },
       });
       onDone(plan.length);
@@ -501,18 +353,6 @@ function BookPlan({ onDone, onCancel }: { onDone: (count: number) => void; onCan
           </label>
           <input id={id('l')} dir="ltr" className="input" value={linkUrl} maxLength={2000} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://…" />
         </div>
-        <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-          <PdfField value={file} onChange={setFile} />
-          {file && unit === 'page' && (
-            <div>
-              <label className="label" htmlFor={id('fs')}>
-                صفحة «من» في الملف
-              </label>
-              <input id={id('fs')} type="number" min={1} inputMode="numeric" className="input sm:w-28" value={fileStart} onChange={(e) => setFileStart(e.target.value)} placeholder={from || '١'} />
-            </div>
-          )}
-        </div>
-        {file && unit === 'page' && <p className="-mt-1 text-xs text-muted">يُفتح كل درس على صفحته من الملف. إن كانت صفحة الكتاب ١ هي الصفحة ٥ في الملف فاكتب ٥.</p>}
         <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
           <div>
             <span className="label">النقاط لكل درس</span>
@@ -762,7 +602,7 @@ export default function LearningManager() {
                             {KINDS[i.kind].label}
                             {i.source && ` · ${i.source}`}
                             {i.portion && ` · ${i.portion}`}
-                            {i.fileUrl && ` · PDF${i.startPage ? ` من ص ${arNumber.format(i.startPage)}` : ""}${i.endPage ? ` إلى ص ${arNumber.format(i.endPage)}` : ""}`} · {arNumber.format(i.points)} نقطة
+                             · {arNumber.format(i.points)} نقطة
                           </p>
                           <p className="text-xs text-fg-2">
                             أتمّه {arNumber.format(i.doneCount)} من {arNumber.format(members)}

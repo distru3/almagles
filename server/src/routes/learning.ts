@@ -1,5 +1,4 @@
-import { Router, type RequestHandler } from 'express';
-import multer from 'multer';
+import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requireAuth, requireScheduleManager } from '../middleware/auth.js';
@@ -8,10 +7,8 @@ import { validate } from '../middleware/validate.js';
 import { HttpError } from '../middleware/error.js';
 import { linkUrlSchema } from '../lib/linkUrl.js';
 import { parseDate, shiftDate, weekStartIso } from '../lib/taskSchedule.js';
-import { LEARN_MAKEUP_DAYS, isRestDay, learningPoints, learningStreak, pageProgress, progressPoints } from '../lib/learning.js';
+import { LEARN_MAKEUP_DAYS, isRestDay, learningPoints, learningStreak, progressPoints } from '../lib/learning.js';
 import { tickLearningTasks } from '../lib/taskTicks.js';
-import { MAX_LEARNING_FILE_BYTES, isLearningFileId, isPdf, learningFileStore } from '../lib/learningFiles.js';
-import { env } from '../env.js';
 
 /**
  * «رحلة العلم»: a shared calendar of lessons — a portion of a book, a lecture,
@@ -48,13 +45,6 @@ const ITEM_SELECT = {
   portion: true,
   description: true,
   linkUrl: true,
-  fileUrl: true,
-  filePublicId: true,
-  fileName: true,
-  fileBytes: true,
-  filePages: true,
-  startPage: true,
-  endPage: true,
   minutes: true,
   points: true,
   order: true,
@@ -97,7 +87,7 @@ router.get('/', requireAuth, validate(rangeQuery, 'query'), async (req, res, nex
       prisma.learningItem.findMany({ select: { id: true, date: true } }),
       prisma.learningCompletion.findMany({
         where: { userId },
-        select: { itemId: true, day: true, points: true, madeUp: true, progress: true, page: true },
+        select: { itemId: true, day: true, points: true, madeUp: true, progress: true },
       }),
       prisma.taskExcuse.findMany({ where: { userId }, select: { day: true } }),
       prisma.learningEnrollment.count({ where: { active: true } }),
@@ -154,8 +144,6 @@ router.get('/', requireAuth, validate(rangeQuery, 'query'), async (req, res, nex
           done,
           /** How much is done, 0–100; between, it's «أنجزت بعضه». */
           progress: c?.progress ?? 0,
-          /** The page of the PDF where the member stopped, from any device. */
-          page: c?.page ?? null,
           madeUp: c?.madeUp ?? false,
           earned: c?.points ?? 0,
           notes: (notesOf.get(i.id) ?? []).map(noteOut),
@@ -229,13 +217,10 @@ const noteSchema = z.object({ text: noteText, shared: z.boolean().optional() });
 const notePatchSchema = z
   .object({ text: noteText.optional(), shared: z.boolean().optional() })
   .refine((v) => v.text !== undefined || v.shared !== undefined, { message: 'لا تغيير' });
-const pageSchema = z.number().int().min(1, 'رقم الصفحة غير صالح').max(100000, 'رقم الصفحة غير صالح');
 const progressSchema = z.object({
   date: todaySchema,
-  /** Where the member stopped in the lesson's PDF. */
-  page: pageSchema.optional(),
-  /** «أنجزت بعضه» for a lesson with no page range: ربعه / نصفه / أكثره. */
-  progress: z.number().int().min(1, 'المقدار غير صالح').max(99, 'المقدار غير صالح').optional(),
+  /** «أنجزت بعضه»: ربعه / نصفه / أكثره. */
+  progress: z.number({ message: 'حدّد كم أنجزت من الدرس' }).int().min(1, 'المقدار غير صالح').max(99, 'المقدار غير صالح'),
 });
 
 type LessonForRecord = { id: string; date: string; points: number };
@@ -243,17 +228,13 @@ type LessonForRecord = { id: string; date: string; points: number };
 /**
  * Raise a member's record of a lesson to `progress`% (100 = finished), with
  * the points for the stretch just done (see progressPoints). A record never
- * goes down: reading back over earlier pages takes nothing away. Whatever is
+ * goes down: recording less than before takes nothing away. Whatever is
  * recorded also ticks the «طلب العلم» tasks linked to the journey.
  */
-async function recordLesson(item: LessonForRecord, userId: string, date: string, progress: number, extra: { page?: number }) {
+async function recordLesson(item: LessonForRecord, userId: string, date: string, progress: number) {
   const key = { itemId: item.id, userId };
   const existing = await prisma.learningCompletion.findUnique({ where: { itemId_userId: key }, select: { points: true, progress: true, madeUp: true } });
-  const keep = extra.page !== undefined ? { page: extra.page } : {};
-  if (existing && existing.progress >= progress) {
-    if (Object.keys(keep).length) await prisma.learningCompletion.update({ where: { itemId_userId: key }, data: keep });
-    return { tasks: [] as string[] };
-  }
+  if (existing && existing.progress >= progress) return { tasks: [] as string[] };
   if (item.date > date) throw new HttpError(400, 'لم يحن وقت هذا الدرس بعد — تهيّأ له');
   const gained = progressPoints(item.points, item.date, date, existing?.progress ?? 0, progress);
   if (gained === null) throw new HttpError(400, `يمكن تدارك دروس آخر ${LEARN_MAKEUP_DAYS} أيام فقط`);
@@ -265,7 +246,6 @@ async function recordLesson(item: LessonForRecord, userId: string, date: string,
     doneAt: finishing ? new Date() : null,
     // «تدارك» describes when it was finished; part of a lesson keeps what it began as.
     madeUp: existing && !finishing ? existing.madeUp : late,
-    ...keep,
   };
   // upsert keeps a double-tap from failing on the unique key.
   await prisma.learningCompletion.upsert({ where: { itemId_userId: key }, create: { ...key, day: item.date, ...data }, update: data });
@@ -275,7 +255,7 @@ async function recordLesson(item: LessonForRecord, userId: string, date: string,
 /** What the member's card needs back after recording a lesson. */
 async function recordState(item: LessonForRecord, userId: string, tasks: string[]) {
   const [row, dayItems, dayDone] = await Promise.all([
-    prisma.learningCompletion.findUnique({ where: { itemId_userId: { itemId: item.id, userId } }, select: { points: true, madeUp: true, progress: true, page: true } }),
+    prisma.learningCompletion.findUnique({ where: { itemId_userId: { itemId: item.id, userId } }, select: { points: true, madeUp: true, progress: true } }),
     prisma.learningItem.count({ where: { date: item.date } }),
     prisma.learningCompletion.count({ where: { userId, day: item.date, progress: 100 } }),
   ]);
@@ -284,7 +264,6 @@ async function recordState(item: LessonForRecord, userId: string, tasks: string[
     id: item.id,
     done: progress >= 100,
     progress,
-    page: row?.page ?? null,
     points: row?.points ?? 0,
     madeUp: row?.madeUp ?? false,
     // «أتممت درس اليوم»: every lesson of that day is finished.
@@ -295,7 +274,7 @@ async function recordState(item: LessonForRecord, userId: string, tasks: string[
 }
 
 const findLesson = async (id: string) => {
-  const item = await prisma.learningItem.findUnique({ where: { id }, select: { id: true, date: true, points: true, startPage: true, endPage: true } });
+  const item = await prisma.learningItem.findUnique({ where: { id }, select: { id: true, date: true, points: true } });
   if (!item) throw new HttpError(404, 'الدرس غير موجود');
   return item;
 };
@@ -317,7 +296,7 @@ router.put('/items/:id/done', requireAuth, validate(doneSchema), async (req, res
       await prisma.learningCompletion.deleteMany({ where: { itemId: item.id, userId } });
       return res.json(await recordState(item, userId, []));
     }
-    const { tasks } = await recordLesson(item, userId, date, 100, {});
+    const { tasks } = await recordLesson(item, userId, date, 100);
     if (note) await addNote(item.id, userId, note);
     return res.json(await recordState(item, userId, tasks));
   } catch (err) {
@@ -326,28 +305,17 @@ router.put('/items/:id/done', requireAuth, validate(doneSchema), async (req, res
 });
 
 /**
- * «سجّل ما قرأت» / «أنجزت بعضه»: part of a lesson. From the reader it's the
- * page where the member stopped, measured against the lesson's pages; for a
- * lesson with no page range it's how much (ربعه / نصفه / أكثره). It earns that
- * share of the points, keeps «سلسلة العلم», and ticks the linked «طلب العلم»
- * task — but the lesson counts as finished only with «أتممت الدرس».
+ * «أنجزت بعضه»: part of a lesson (ربعه / نصفه / أكثره). It earns that share
+ * of the points, keeps «سلسلة العلم», and ticks the linked «طلب العلم» task —
+ * but the lesson counts as finished only with «أتممت الدرس».
  */
 router.put('/items/:id/progress', requireAuth, validate(progressSchema), async (req, res, next) => {
   try {
-    const { date, page, progress } = req.body as z.infer<typeof progressSchema>;
+    const { date, progress } = req.body as z.infer<typeof progressSchema>;
     const userId = req.user!.id;
     await requireJoined(userId);
     const item = await findLesson(req.params.id);
-    const fromPage = page === undefined ? null : pageProgress(item.startPage, item.endPage, page);
-    if (fromPage === 0) throw new HttpError(400, `لم تبلغ صفحة الدرس بعد — يبدأ من صفحة ${item.startPage}`);
-    const share = progress ?? fromPage;
-    if (share === null || share === undefined) {
-      // Nothing to measure by: keep only the place, if there's already a record.
-      const kept = page !== undefined ? await prisma.learningCompletion.updateMany({ where: { itemId: item.id, userId }, data: { page } }) : { count: 0 };
-      if (kept.count === 0) throw new HttpError(400, 'حدّد كم أنجزت من الدرس');
-      return res.json(await recordState(item, userId, []));
-    }
-    const { tasks } = await recordLesson(item, userId, date, share, { page });
+    const { tasks } = await recordLesson(item, userId, date, progress);
     return res.json(await recordState(item, userId, tasks));
   } catch (err) {
     next(err);
@@ -477,33 +445,6 @@ const optionalText = (max: number, message: string) =>
     .nullish()
     .transform((v) => v || null);
 
-/**
- * The PDF attached to a lesson: what POST /files returned, sent back as is.
- * Only files this feature stored are accepted (our uploads folder or Cloudinary).
- */
-const fileFields = {
-  filePublicId: z
-    .string()
-    .nullish()
-    .transform((v) => v || null)
-    .refine((v) => v === null || isLearningFileId(v), { message: 'الملف غير صالح' }),
-  fileUrl: z
-    .string()
-    .max(2000)
-    .nullish()
-    .transform((v) => v || null)
-    .refine((v) => v === null || v.startsWith('/uploads/learning/') || v.startsWith('https://res.cloudinary.com/'), { message: 'الملف غير صالح' }),
-  fileName: optionalText(200, 'اسم الملف طويل جداً'),
-  fileBytes: z.number().int().min(0).nullish(),
-  filePages: z.number().int().min(1).max(100000).nullish(),
-  startPage: pageSchema.nullish(),
-  endPage: pageSchema.nullish(),
-};
-/** A file comes with its address, or not at all. */
-const fileComplete = (v: { filePublicId?: string | null; fileUrl?: string | null }) => Boolean(v.filePublicId) === Boolean(v.fileUrl);
-/** «إلى صفحة» can't come before «من صفحة». */
-const pagesInOrder = (v: { startPage?: number | null; endPage?: number | null }) => !v.startPage || !v.endPage || v.endPage >= v.startPage;
-
 const lessonDate = anyDateSchema.refine((v) => !isRestDay(v), { message: 'يوم الجمعة يوم استجمام — لا دروس فيه' });
 
 const itemFields = {
@@ -514,14 +455,12 @@ const itemFields = {
   portion: optionalText(200, 'المقدار طويل جداً'),
   description: optionalText(2000, 'الوصف طويل جداً'),
   linkUrl: linkUrlSchema,
-  ...fileFields,
   minutes: z.number().int().min(1, 'المدة غير صالحة').max(600, 'المدة طويلة جداً').nullish(),
   points: z.number().int().min(1, 'أقل النقاط ١').max(100, 'أكثر النقاط ١٠٠').optional(),
   order: z.number().int().min(0).max(100000).optional(),
 };
-const pagesMessage = { message: 'صفحة النهاية قبل صفحة البداية', path: ['endPage'] };
-const createSchema = z.object(itemFields).refine(fileComplete, { message: 'الملف غير صالح' }).refine(pagesInOrder, pagesMessage);
-const updateSchema = z.object(itemFields).partial().refine(fileComplete, { message: 'الملف غير صالح' }).refine(pagesInOrder, pagesMessage);
+const createSchema = z.object(itemFields);
+const updateSchema = z.object(itemFields).partial();
 const bulkSchema = z.object({
   items: z.array(createSchema).min(1, 'لا دروس في الخطة').max(MAX_BULK_ITEMS, `أكثر الخطة ${MAX_BULK_ITEMS} درسًا`),
 });
@@ -592,14 +531,8 @@ router.post('/items/bulk', ...manage, validate(bulkSchema), async (req, res, nex
 router.put('/items/:id', ...manage, validate(updateSchema), async (req, res, next) => {
   try {
     const patch = req.body as z.infer<typeof updateSchema>;
-    const existing = await prisma.learningItem.findUnique({ where: { id: req.params.id }, select: { id: true, date: true, filePublicId: true } });
+    const existing = await prisma.learningItem.findUnique({ where: { id: req.params.id }, select: { id: true, date: true } });
     if (!existing) throw new HttpError(404, 'الدرس غير موجود');
-    if (patch.filePublicId === undefined) {
-      // A patch that doesn't mention the file leaves it alone, address and all.
-      for (const k of ['fileUrl', 'fileName', 'fileBytes', 'filePages'] as const) delete patch[k];
-    } else if (!patch.filePublicId) {
-      Object.assign(patch, { fileUrl: null, fileName: null, fileBytes: null, filePages: null, startPage: null, endPage: null });
-    }
     const [item] = await prisma.$transaction([
       prisma.learningItem.update({ where: { id: existing.id }, data: patch, select: ITEM_SELECT }),
       ...(patch.date && patch.date !== existing.date
@@ -611,7 +544,6 @@ router.put('/items/:id', ...manage, validate(updateSchema), async (req, res, nex
       where: { itemId: existing.id },
       data: { lessonTitle: item.title, lessonPortion: item.portion, lessonKind: item.kind, lessonDate: item.date },
     });
-    if (existing.filePublicId && existing.filePublicId !== item.filePublicId) await removeIfUnused(existing.filePublicId);
     const doneCount = await prisma.learningCompletion.count({ where: { itemId: existing.id, progress: 100 } });
     return res.json({ item: { ...item, doneCount } });
   } catch (err) {
@@ -622,10 +554,8 @@ router.put('/items/:id', ...manage, validate(updateSchema), async (req, res, nex
 /** Deletes the lesson and the members' ticks on it; their fawa'id stay, under the lesson's name. */
 router.delete('/items/:id', ...manage, async (req, res, next) => {
   try {
-    const item = await prisma.learningItem.findUnique({ where: { id: req.params.id }, select: { filePublicId: true } });
     const { count } = await prisma.learningItem.deleteMany({ where: { id: req.params.id } });
     if (count === 0) throw new HttpError(404, 'الدرس غير موجود');
-    if (item?.filePublicId) await removeIfUnused(item.filePublicId);
     return res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -725,56 +655,6 @@ router.post('/manage/remind', ...manage, validate(remindSchema), async (req, res
       );
     }
     return res.status(201).json({ sent: targets.length, skipped: asked.length - targets.length });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// ---------------------------------------------------------------- files
-
-/** Deletes a stored PDF once no lesson uses it (a «خطة كتاب» shares one file). Never throws. */
-async function removeIfUnused(publicId: string) {
-  const used = await prisma.learningItem.count({ where: { filePublicId: publicId } });
-  if (used === 0) await learningFileStore.remove(publicId).catch(() => undefined);
-}
-
-const MAX_MB = env.LEARNING_FILE_MAX_MB;
-const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_LEARNING_FILE_BYTES, files: 1 } }).single('file');
-/** multer's own errors speak of images; these are about a book. */
-const receivePdf: RequestHandler = (req, res, next) =>
-  pdfUpload(req, res, (err: unknown) => {
-    const code = (err as { code?: string } | undefined)?.code;
-    if (code === 'LIMIT_FILE_SIZE') return next(new HttpError(413, `حجم الملف يتجاوز ${MAX_MB} ميغابايت — قسّمه أو ضع رابطه بدلًا منه`));
-    if (code) return next(new HttpError(400, 'أرسل ملفًا واحدًا بصيغة PDF'));
-    next(err as Error | undefined);
-  });
-
-/**
- * «إرفاق ملف PDF»: stores the file and returns what the lesson keeps of it.
- * It's attached when the lesson is saved; one never saved is thrown away by
- * DELETE /files/:publicId.
- */
-router.post('/files', ...manage, receivePdf, async (req, res, next) => {
-  try {
-    const file = req.file;
-    if (!file) throw new HttpError(400, 'اختر ملف PDF');
-    if (!isPdf(file.buffer)) throw new HttpError(400, 'الملف ليس PDF — حوّله إلى PDF ثم ارفعه');
-    const stored = await learningFileStore.upload(file.buffer);
-    // Browsers send the name as latin1 bytes; Arabic names need decoding.
-    const name = Buffer.from(file.originalname, 'latin1').toString('utf8').slice(0, 200);
-    return res.status(201).json({ file: { publicId: stored.publicId, url: stored.url, name, bytes: file.size, pages: stored.pages } });
-  } catch (err) {
-    next(err);
-  }
-});
-
-/** Throw away an uploaded PDF that no lesson took (the form was cancelled or the file replaced). */
-router.delete('/files/:publicId(*)', ...manage, async (req, res, next) => {
-  try {
-    const publicId = req.params.publicId;
-    if (!isLearningFileId(publicId)) throw new HttpError(400, 'الملف غير صالح');
-    await removeIfUnused(publicId);
-    return res.json({ ok: true });
   } catch (err) {
     next(err);
   }
