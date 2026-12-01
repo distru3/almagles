@@ -163,30 +163,12 @@ export type NotificationType =
   | 'schedule_change'
   | 'schedule_reminder'
   | 'task_nudge'
+  // Adhkar reminders are no longer sent; these keep older ones readable in the list.
   | 'adhkar_morning'
   | 'adhkar_evening'
   | 'adhkar_sleep'
   | 'learning_reminder'
   | 'learning_note_reply';
-
-/** «أذكار الصباح» / «أذكار المساء»: minutes after Fajr / Asr where the member is, or a fixed clock time. */
-export interface AdhkarPrayerWard {
-  enabled: boolean;
-  time: string;
-  mode: 'prayer' | 'fixed';
-  offset: number;
-}
-
-export interface AdhkarReminderSettings {
-  enabled: boolean;
-  timeZone: string;
-  /** Where the reminders are timed for; null until the member's browser has sent it. */
-  place: { lat: number; lng: number; method: string; label: string | null } | null;
-  morning: AdhkarPrayerWard;
-  evening: AdhkarPrayerWard;
-  sleep: { enabled: boolean; time: string };
-  hasPushSubscription?: boolean;
-}
 
 export interface NotificationItem {
   id: string;

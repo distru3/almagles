@@ -1,9 +1,8 @@
 /**
- * Fajr, Asr, Maghrib and Isha — for «قيام الليل» and «تنبيهات أوقات الأذكار» —
+ * Fajr, Asr, Maghrib and Isha — for «قيام الليل» and the tasks timed by prayer —
  * worked out from the sun's position (the usual astronomical method, as in
  * PrayTimes.org) for the member's city and their country's calculation method.
  * Accurate to a minute or two — the local mosque's timetable always wins.
- * `server/src/lib/prayerTimes.ts` repeats the astronomy; keep the two in step.
  */
 
 export type MethodId = 'egypt' | 'makkah' | 'mwl' | 'kuwait' | 'qatar' | 'gulf' | 'morocco' | 'algeria' | 'tunisia' | 'jordan';

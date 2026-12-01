@@ -353,9 +353,7 @@ the task is to fix them, and **don't use them as examples**:
   shadows, `tracking-widest`, `Sparkles` ornaments, gradient dividers,
   non-existent `animate-in fade-in` classes, comments that restate the code,
   and tasks linked by hard-coded keyword lists instead of `lib/fadail.ts`-style
-  normalised matching. Adhkar reminders run on a 30s `setInterval` in
-  `localStorage`, so they only fire while the page is open — unlike schedule
-  reminders, which use server push.
+  normalised matching.
 - `pages/admin/AdminCommentsTab.tsx`: `text-stone-500 dark:text-stone-400`
   (should be `text-muted`).
 - `pages/Home.tsx`: one `dark:bg-canvas` override on the hero.
