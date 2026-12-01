@@ -8,8 +8,16 @@ import { disablePush, enablePush, getPushState, registerServiceWorker } from '..
 import type { PushState } from '../lib/push';
 import { useAuth } from './AuthContext';
 
-/** How often an open tab asks whether anything new arrived (push makes it instant where it's on). */
-const POLL_MS = 60_000;
+/*
+ * How often an open tab asks whether anything new arrived. Each ask wakes the
+ * database, which then stays on (and billed) for five minutes, so asks are
+ * spaced at least that far apart. With push on, new notifications already
+ * arrive at once through the service worker, so the ask is only a safety net.
+ */
+const POLL_MS = 5 * 60_000;
+const PUSH_POLL_MS = 15 * 60_000;
+/** No mouse, key, touch or scroll this long: nobody is at the tab, so it stops asking. */
+const IDLE_MS = 5 * 60_000;
 
 interface NotificationsContextValue {
   unreadCount: number;
@@ -144,14 +152,17 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     getPushState().then(setPushState, () => undefined);
   }, [userId, reload]);
 
-  // Ask for the count now and then, and whenever the tab comes back; fetch the list only when it changed.
+  const pushOnRef = useRef(false);
+  pushOnRef.current = pushState === 'on';
+
+  // Ask for the count now and then, and whenever the member comes back; fetch the list only when it changed.
   useEffect(() => {
     if (!userId) return;
     let stopped = false;
+    let lastAsk = Date.now();
+    let lastActive = Date.now();
     const check = async () => {
-      // A hidden tab (a forgotten one, an installed app in the background) doesn't ask:
-      // each ask wakes the database, and coming back to the tab checks at once.
-      if (document.hidden) return;
+      lastAsk = Date.now();
       try {
         const { count } = await api<{ count: number }>('/notifications/unread-count');
         if (!stopped && count !== unreadRef.current) await reload();
@@ -159,17 +170,34 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         /* offline or logged out; try again next time */
       }
     };
+    // A hidden tab (a forgotten one, an installed app in the background) and a
+    // visible one nobody is using (a desk left with the site open) don't ask;
+    // the member's next touch or key asks at once.
+    const tick = () => {
+      if (document.hidden || Date.now() - lastActive > IDLE_MS) return;
+      if (Date.now() - lastAsk >= (pushOnRef.current ? PUSH_POLL_MS : POLL_MS)) void check();
+    };
+    const onActivity = () => {
+      const wasIdle = Date.now() - lastActive > IDLE_MS;
+      lastActive = Date.now();
+      if (wasIdle && !document.hidden) void check();
+    };
     const onVisible = () => {
       if (document.hidden) return;
-      check();
+      lastActive = Date.now();
+      void check();
       // Permission can change in the browser's settings while the tab is in the background.
       getPushState().then(setPushState, () => undefined);
     };
-    const timer = window.setInterval(check, POLL_MS);
+    const activity = ['pointerdown', 'keydown', 'scroll', 'touchstart'] as const;
+    for (const e of activity) window.addEventListener(e, onActivity, { passive: true, capture: true });
+    // The timer itself costs nothing; only `check` reaches the server.
+    const timer = window.setInterval(tick, 60_000);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopped = true;
       window.clearInterval(timer);
+      for (const e of activity) window.removeEventListener(e, onActivity, { capture: true });
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [userId, reload]);

@@ -108,16 +108,24 @@ export default function TaskChecklist({ compact = false, onTicked }: { compact?:
 
   useEffect(() => {
     void load();
-    const onFocus = () => (loaded.current.date !== todayISO() || Date.now() - loaded.current.at > 10 * 60_000) && void load();
-    window.addEventListener('focus', onFocus);
+    const phaseMoved = () => phaseKey(tasksRef.current, placeRef.current) !== loaded.current.phase;
+    // Coming back to the page: reload after a while away, or once Fajr, Isha or midnight has passed.
+    const onReturn = () => {
+      if (!document.hidden && (phaseMoved() || Date.now() - loaded.current.at > 10 * 60_000)) void load();
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
     // Each minute: re-render so tasks unlock when their time comes, and reload
     // when Fajr, Isha or a night range's edge has passed (the night has changed).
+    // A hidden tab waits for onReturn: reloading every background tab at Fajr
+    // would wake the database for no one.
     const timer = window.setInterval(() => {
       setTick((t) => t + 1);
-      if (phaseKey(tasksRef.current, placeRef.current) !== loaded.current.phase) void load();
+      if (!document.hidden && phaseMoved()) void load();
     }, 60_000);
     return () => {
-      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
       window.clearInterval(timer);
     };
   }, [load]);
