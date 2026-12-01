@@ -213,7 +213,7 @@ export default function MyJourney() {
     }
   };
 
-  /** «أنجزت بعضه» / «سجّل ما قرأت»: part of a lesson, by how much or by the page reached. */
+  /** «أنجزت بعضه»: part of a lesson (ربعه / نصفه / أكثره). */
   const part = async (item: MyLearningItem, body: LessonPart) => {
     if (pending.has(item.id)) return false;
     setPending((p) => new Set(p).add(item.id));

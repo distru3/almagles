@@ -383,15 +383,6 @@ export interface LearningItem {
   portion: string | null;
   description: string | null;
   linkUrl: string | null;
-  /** A PDF the manager attached, read inside the site («اقرأ هنا»). */
-  fileUrl: string | null;
-  filePublicId: string | null;
-  fileName: string | null;
-  fileBytes: number | null;
-  filePages: number | null;
-  /** The pages of the file the lesson starts and ends on (the end lets part of it be measured). */
-  startPage: number | null;
-  endPage: number | null;
   minutes: number | null;
   points: number;
   order: number;
@@ -471,8 +462,6 @@ export interface MyLearningItem extends LearningItem {
   done: boolean;
   /** How much is recorded, 0–100; between them it's «أنجزت بعضه». */
   progress: number;
-  /** The page of the PDF where the member stopped, from any device. */
-  page: number | null;
   madeUp: boolean;
   /** Points earned for it. */
   earned: number;

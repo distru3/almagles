@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { client, createUser, loginAs, prisma, resetDb } from './helpers.js';
-import { LEARN_MAKEUP_DAYS, isRestDay, learningPoints, learningStreak, pageProgress, progressPoints } from '../src/lib/learning.js';
+import { LEARN_MAKEUP_DAYS, isRestDay, learningPoints, learningStreak, progressPoints } from '../src/lib/learning.js';
 import { shiftDate } from '../src/lib/taskSchedule.js';
-import { MAX_LEARNING_FILE_BYTES, learningFileStore } from '../src/lib/learningFiles.js';
 import { MAX_NOTES_PER_LESSON } from '../src/routes/learning.js';
 
 beforeEach(resetDb);
@@ -272,94 +271,29 @@ describe('writing the calendar', () => {
   });
 });
 
-describe('PDFs attached to lessons', () => {
-  const realStore = { ...learningFileStore };
-  let removed: string[] = [];
-  let n = 0;
-
-  beforeEach(() => {
-    removed = [];
-    learningFileStore.upload = async () => {
-      n += 1;
-      return { publicId: `learning/book${n}`, url: `https://res.cloudinary.com/demo/image/upload/learning/book${n}.pdf`, pages: 40 };
-    };
-    learningFileStore.remove = async (publicId) => {
-      removed.push(publicId);
-    };
-  });
-  afterEach(() => {
-    Object.assign(learningFileStore, realStore);
-  });
-
-  async function manager() {
+describe('lessons without PDFs', () => {
+  it('has no PDF upload any more, and ignores file fields sent with a lesson', async () => {
     await createUser({ email: 'm@test.local', canManageSchedule: true });
-    return loginAs('m@test.local');
-  }
-  const upload = (c: Awaited<ReturnType<typeof loginAs>>, body: Buffer, name = 'رياض الصالحين.pdf') =>
-    c.agent.post('/api/learning/files').set('X-CSRF-Token', c.csrf).attach('file', body, { filename: name, contentType: 'application/pdf' });
-  const PDF = Buffer.from('%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF');
+    const m = await loginAs('m@test.local');
+    const upload = await m.agent
+      .post('/api/learning/files')
+      .set('X-CSRF-Token', m.csrf)
+      .attach('file', Buffer.from('%PDF-1.7\n%%EOF'), { filename: 'book.pdf', contentType: 'application/pdf' });
+    expect(upload.status).toBe(404);
 
-  it('takes only real PDFs, and only from managers', async () => {
-    await createUser({ email: 'v@test.local' });
-    expect((await upload(await loginAs('v@test.local'), PDF)).status).toBe(403);
-    const m = await manager();
-    const fake = await upload(m, Buffer.from('<html>not a book</html>'), 'book.pdf');
-    expect(fake.status).toBe(400);
-    const res = await upload(m, PDF);
-    expect(res.status).toBe(201);
-    expect(res.body.file).toMatchObject({ publicId: 'learning/book1', pages: 40, bytes: PDF.length });
-  });
-
-  it('refuses a file over the size limit', async () => {
-    const m = await manager();
-    const big = Buffer.concat([PDF, Buffer.alloc(MAX_LEARNING_FILE_BYTES)]);
-    const res = await upload(m, big);
-    expect(res.status).toBe(413);
-    expect(res.body.message).toContain('ميغابايت');
-  });
-
-  it('won’t attach a file from anywhere else', async () => {
-    const m = await manager();
     const res = await m.post('/api/learning/items', {
-      date: '2026-11-21',
+      date: today,
       kind: 'reading',
       title: 'كتاب',
       filePublicId: 'learning/x',
-      fileUrl: 'https://evil.example/book.pdf',
+      fileUrl: 'https://res.cloudinary.com/demo/image/upload/learning/x.pdf',
+      startPage: 1,
+      endPage: 10,
     });
-    expect(res.status).toBe(400);
-  });
-
-  it('shows the file to members, and deletes it with the last lesson that uses it', async () => {
-    const m = await manager();
-    const { file } = (await upload(m, PDF)).body;
-    const fields = { filePublicId: file.publicId, fileUrl: file.url, fileName: file.name, fileBytes: file.bytes, filePages: file.pages };
-    const plan = [today, shiftDate(today, isRestDay(shiftDate(today, 1)) ? 2 : 1)].map((date, i) => ({ date, kind: 'reading', title: 'رياض الصالحين', startPage: i * 10 + 1, ...fields }));
-    const { items } = (await m.post('/api/learning/items/bulk', { items: plan })).body;
-
-    const c = await joined();
-    const seen = (await c.get(`/api/learning?date=${today}`)).body.items.find((i: { id: string }) => i.id === items[0].id);
-    expect(seen).toMatchObject({ fileUrl: file.url, fileName: 'رياض الصالحين.pdf', filePages: 40, startPage: 1 });
-
-    // Editing other fields keeps the file.
-    expect((await m.put(`/api/learning/items/${items[0].id}`, { title: 'رياض الصالحين — المقدمة' })).body.item.fileUrl).toBe(file.url);
-    await m.del(`/api/learning/items/${items[0].id}`);
-    expect(removed).toEqual([]);
-    // Taking the file off the last lesson removes it from storage.
-    const off = await m.put(`/api/learning/items/${items[1].id}`, { filePublicId: null });
-    expect(off.body.item).toMatchObject({ fileUrl: null, startPage: null });
-    expect(removed).toEqual([file.publicId]);
-  });
-
-  it('throws away an upload no lesson took, but never one in use', async () => {
-    const m = await manager();
-    const a = (await upload(m, PDF)).body.file;
-    const b = (await upload(m, PDF)).body.file;
-    await m.post('/api/learning/items', { date: '2026-11-21', kind: 'reading', title: 'كتاب', filePublicId: b.publicId, fileUrl: b.url });
-    await m.del(`/api/learning/files/${a.publicId}`);
-    await m.del(`/api/learning/files/${b.publicId}`);
-    expect(removed).toEqual([a.publicId]);
-    expect((await m.del('/api/learning/files/posts/abc')).status).toBe(400);
+    expect(res.status).toBe(201);
+    expect(res.body.item).not.toHaveProperty('fileUrl');
+    expect(res.body.item).not.toHaveProperty('startPage');
+    expect(await prisma.learningItem.findUnique({ where: { id: res.body.item.id }, select: { fileUrl: true, startPage: true } })).toEqual({ fileUrl: null, startPage: null });
   });
 });
 
@@ -434,24 +368,20 @@ describe('one race, in worship and in «طلب العلم»', () => {
 });
 
 describe('part of a lesson, and «طلب العلم» ticked by the journey', () => {
-  it('measures part of a lesson by its pages, never reaching «finished» by reading alone', () => {
-    expect(pageProgress(12, 20, 16)).toBe(55);
-    expect(pageProgress(12, 20, 11)).toBe(0);
-    expect(pageProgress(12, 20, 20)).toBe(99);
-    expect(pageProgress(12, null, 16)).toBeNull();
+  it('gives a share of the points for part of a lesson', () => {
     expect(progressPoints(20, today, today, 0, 50)).toBe(10);
     expect(progressPoints(20, back(3), today, 50, 100)).toBe(5);
   });
 
   it('earns a share of the points for part of a lesson, and the rest on finishing it', async () => {
     const c = await joined();
-    const item = await lesson(today, { startPage: 11, endPage: 20 });
-    const part = await c.put(`/api/learning/items/${item.id}/progress`, { date: today, page: 15 });
+    const item = await lesson(today);
+    const part = await c.put(`/api/learning/items/${item.id}/progress`, { date: today, progress: 50 });
     expect(part.status).toBe(200);
-    expect(part.body).toMatchObject({ done: false, progress: 50, page: 15, points: 10 });
-    // Reading back over earlier pages takes nothing away, but remembers where they are.
-    const back_ = await c.put(`/api/learning/items/${item.id}/progress`, { date: today, page: 12 });
-    expect(back_.body).toMatchObject({ progress: 50, page: 12, points: 10 });
+    expect(part.body).toMatchObject({ done: false, progress: 50, points: 10 });
+    // Recording less afterwards takes nothing away.
+    const less = await c.put(`/api/learning/items/${item.id}/progress`, { date: today, progress: 25 });
+    expect(less.body).toMatchObject({ progress: 50, points: 10 });
 
     const done = await c.put(`/api/learning/items/${item.id}/done`, { date: today, done: true });
     expect(done.body).toMatchObject({ done: true, progress: 100, points: 20, dayDone: true });
@@ -459,27 +389,24 @@ describe('part of a lesson, and «طلب العلم» ticked by the journey', ()
     expect(mine.stats).toMatchObject({ done: 1, points: 20 });
   });
 
-  it('takes «ربعه / نصفه / أكثره» for a lesson with no pages, and won’t record before the lesson starts', async () => {
+  it('takes «ربعه / نصفه / أكثره», and nothing without an amount', async () => {
     const c = await joined();
     const video = await lesson(today, { kind: 'video' });
     expect((await c.put(`/api/learning/items/${video.id}/progress`, { date: today })).status).toBe(400);
     expect((await c.put(`/api/learning/items/${video.id}/progress`, { date: today, progress: 75 })).body).toMatchObject({ progress: 75, points: 15 });
     expect((await c.put(`/api/learning/items/${video.id}/progress`, { date: today, progress: 100 })).status).toBe(400);
-
-    const book = await lesson(today, { title: 'كتاب', startPage: 30, endPage: 40 });
-    expect((await c.put(`/api/learning/items/${book.id}/progress`, { date: today, page: 5 })).status).toBe(400);
   });
 
   it('counts part of a lesson for points and the streak, but not as a lesson finished', async () => {
     const a = await joined('a@test.local', 'أحمد');
-    const item = await lesson(today, { startPage: 1, endPage: 10 });
-    await a.put(`/api/learning/items/${item.id}/progress`, { date: today, page: 5 });
+    const item = await lesson(today);
+    await a.put(`/api/learning/items/${item.id}/progress`, { date: today, progress: 50 });
 
     const me = (await a.get(`/api/tasks/board?date=${today}`)).body.members.find((m: { name: string }) => m.name === 'أحمد');
     expect(me).toMatchObject({ ilmWeek: 10, lessons: 0, ilmStreak: 1 });
     expect((await a.get(`/api/tasks/board?date=${today}`)).body.firstIlm).toBeNull();
     const journey = (await a.get(`/api/learning?date=${today}`)).body;
-    expect(journey.items[0]).toMatchObject({ done: false, progress: 50, page: 5, earned: 10, doneCount: 0, worth: 20 });
+    expect(journey.items[0]).toMatchObject({ done: false, progress: 50, earned: 10, doneCount: 0, worth: 20 });
     expect(journey.stats).toMatchObject({ done: 0, points: 10, streak: 1 });
     const history = (await a.get(`/api/tasks/history?date=${today}&time=12:00`)).body;
     expect(history.days.find((d: { day: string }) => d.day === today)).toMatchObject({ points: 10, lessons: 0 });
@@ -513,15 +440,6 @@ describe('part of a lesson, and «طلب العلم» ticked by the journey', ()
     expect(made.body.task.fromLearning).toBe(true);
     const v = await joined('v@test.local');
     expect((await v.put(`/api/tasks/${made.body.task.id}`, { fromLearning: false })).status).toBe(403);
-  });
-
-  it('keeps a lesson’s page range in order', async () => {
-    await createUser({ email: 'm@test.local', role: 'admin' });
-    const m = await loginAs('m@test.local');
-    const bad = await m.post('/api/learning/items', { date: today, kind: 'reading', title: 'درس', startPage: 20, endPage: 10 });
-    expect(bad.status).toBe(400);
-    const good = await m.post('/api/learning/items', { date: today, kind: 'reading', title: 'درس', startPage: 10, endPage: 20 });
-    expect(good.body.item).toMatchObject({ startPage: 10, endPage: 20 });
   });
 });
 

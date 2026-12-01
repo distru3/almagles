@@ -1,13 +1,11 @@
 import { useState } from 'react';
-import { BookOpenText, Check, Clock, ExternalLink, Undo2, Users } from 'lucide-react';
+import { Check, Clock, ExternalLink, Undo2, Users } from 'lucide-react';
 import type { MyLearningItem } from '../../lib/types';
-import { KINDS, PART_CHOICES, arNumber, minutesLabel, pageProgress, partLabel } from '../../lib/learning';
+import { KINDS, PART_CHOICES, arNumber, minutesLabel, partLabel } from '../../lib/learning';
 import { youtubeId } from '../../lib/links';
 import { isInternalPath, normalizeUrl } from '../../lib/url';
 import { gregorianLong, hijriShort } from '../../lib/dates';
 import { LinkPreviewCard } from '../PostMedia';
-import { formatBytes } from '../../lib/video';
-import PdfReader from './PdfReader';
 import LessonNotes, { type NoteActions } from './LessonNotes';
 import { LessonSharedNotes } from './SharedNotes';
 
@@ -19,8 +17,8 @@ function othersLabel(n: number): string {
   return `أتمّه ${arNumber.format(n)} أخًا`;
 }
 
-/** What part of a lesson the member records: the page they stopped at, how much, or both. */
-export type LessonPart = { page?: number; progress?: number };
+/** «أنجزت بعضه»: how much of a lesson the member records, in percent. */
+export type LessonPart = { progress: number };
 
 /**
  * One lesson of «رحلة العلم»: what it is, its video or link, and «أتممت».
@@ -28,9 +26,8 @@ export type LessonPart = { page?: number; progress?: number };
  * can't be ticked; one too old to catch up says so plainly.
  *
  * Not everyone finishes the day's portion. «أنجزت بعضه» records how much
- * (ربعه / نصفه / أكثره), and closing the book part way offers «سجّل ما قرأت»
- * for the page reached — measured against the lesson's pages when it has them.
- * Either earns its share of the points and ticks «طلب العلم» in «مهامي».
+ * (ربعه / نصفه / أكثره), earns its share of the points and ticks «طلب العلم»
+ * in «مهامي».
  */
 export default function LessonCard({
   item,
@@ -50,9 +47,6 @@ export default function LessonCard({
   notes: NoteActions;
   showDate?: boolean;
 }) {
-  const [reading, setReading] = useState(false);
-  /** The page the book was closed on, while «سجّل ما قرأت» waits for an answer. */
-  const [stoppedAt, setStoppedAt] = useState<number | null>(null);
   const [choosing, setChoosing] = useState(false);
   const kind = KINDS[item.kind];
   const Icon = kind.icon;
@@ -62,30 +56,19 @@ export default function LessonCard({
   const closed = !item.done && item.worth === null && !upcoming;
   const canTick = !item.done && !upcoming && !closed;
   const partial = !item.done && item.progress > 0;
-  const hasRange = Boolean(item.startPage && item.endPage && item.endPage >= item.startPage);
   const choices = PART_CHOICES.filter((c) => c.progress > item.progress);
-  const stoppedShare = stoppedAt === null ? null : pageProgress(item.startPage, item.endPage, stoppedAt);
 
-  const closeBook = (page: number) => {
-    setReading(false);
-    if (!canTick || page < (item.startPage ?? 1)) return;
-    // Ask only when there's something new: further than recorded, or (with no range to measure) a new place.
-    if (hasRange ? (pageProgress(item.startPage, item.endPage, page) ?? 0) > item.progress : page !== item.page) setStoppedAt(page);
-  };
   const record = async (part: LessonPart) => {
-    if (await onPart(item, part)) {
-      setStoppedAt(null);
-      setChoosing(false);
-    }
+    if (await onPart(item, part)) setChoosing(false);
   };
-  const partChips = (page?: number) => (
+  const partChips = () => (
     <div className="flex flex-wrap gap-2" role="group" aria-label="كم أنجزت من الدرس">
       {choices.map((c) => (
         <button
           key={c.progress}
           type="button"
           disabled={busy}
-          onClick={() => void record({ progress: c.progress, page })}
+          onClick={() => void record({ progress: c.progress })}
           className="min-h-10 rounded-full border border-line-strong px-4 font-display text-sm text-fg-2 transition hover:border-accent hover:text-accent disabled:opacity-50"
         >
           {c.label}
@@ -141,105 +124,8 @@ export default function LessonCard({
           </div>
           <p className="mt-1.5 text-sm text-fg-2">
             <span className="font-display text-accent">{partLabel(item.progress)}</span>
-            {item.page && <span className="text-muted"> · وصلت إلى صفحة {arNumber.format(item.page)}</span>}
             <span className="text-muted"> — أكمله متى تيسّر لك</span>
           </p>
-        </div>
-      )}
-
-      {item.fileUrl && (
-        <button
-          type="button"
-          onClick={() => setReading(true)}
-          className="mt-3 flex w-full items-center gap-3 rounded-xl border border-line bg-surface-2/50 px-3.5 py-3 text-start transition hover:border-accent"
-        >
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-fill text-on-accent" aria-hidden="true">
-            <BookOpenText className="h-5 w-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block font-display text-[15px] text-fg">
-              {!item.done && item.page
-                ? `أكمل القراءة — من صفحة ${arNumber.format(item.page)}`
-                : item.startPage
-                  ? `اقرأ هنا — من صفحة ${arNumber.format(item.startPage)}`
-                  : 'اقرأ هنا'}
-            </span>
-            <span className="block truncate text-xs text-muted">
-              {item.fileName ?? 'ملف PDF'}
-              {item.filePages ? ` · ${arNumber.format(item.filePages)} صفحة` : ''}
-              {item.fileBytes ? ` · ${formatBytes(item.fileBytes)}` : ''}
-            </span>
-          </span>
-        </button>
-      )}
-
-      {reading && item.fileUrl && (
-        <PdfReader
-          itemId={item.id}
-          url={item.fileUrl}
-          title={item.portion ? `${item.title} — ${item.portion}` : item.title}
-          startPage={item.startPage}
-          lastPage={item.page}
-          endPage={canTick && hasRange ? item.endPage : null}
-          endPrompt={
-            <button
-              type="button"
-              disabled={busy}
-              className="btn-primary"
-              onClick={() => {
-                onToggle(item, true);
-                setReading(false);
-              }}
-            >
-              <Check className="h-4 w-4" aria-hidden="true" />
-              {late ? 'نعم، أتممته تداركًا' : 'نعم، أتممته'}
-            </button>
-          }
-          onClose={closeBook}
-          footer={
-            canTick ? (
-              <button
-                type="button"
-                disabled={busy}
-                className="btn-primary shadow-xl"
-                onClick={() => {
-                  onToggle(item, true);
-                  setReading(false);
-                }}
-              >
-                <Check className="h-4 w-4" aria-hidden="true" />
-                {late ? 'أتممته تداركًا' : kind.done}
-              </button>
-            ) : item.done ? (
-              <p className="inline-flex h-11 items-center gap-1.5 rounded-full border border-line bg-surface px-4 font-display text-sm text-success shadow-xl">
-                <Check className="h-4 w-4" strokeWidth={3} aria-hidden="true" />
-                أتممت هذا الدرس
-              </p>
-            ) : undefined
-          }
-        />
-      )}
-
-      {stoppedAt !== null && canTick && (
-        <div role="status" className="mt-3 rounded-xl border border-accent/40 bg-accent-soft px-3.5 py-3">
-          <p className="font-display text-[15px] text-fg">
-            وصلت إلى صفحة {arNumber.format(stoppedAt)}
-            {hasRange && item.endPage ? ` من ${arNumber.format(item.endPage)}` : ''}
-            {stoppedShare ? <span className="text-sm text-muted"> — نحو {arNumber.format(stoppedShare)}٪ من الدرس</span> : null}
-          </p>
-          <p className="mt-0.5 text-sm text-fg-2">{hasRange ? 'سجّل ما قرأت لتنال نصيبه من النقاط، وتُكمل من حيث وقفت.' : 'كم أنجزت من الدرس؟'}</p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            {hasRange ? (
-              <button type="button" disabled={busy} onClick={() => void record({ page: stoppedAt })} className="btn-primary !min-h-10 !px-5 !text-sm">
-                سجّل ما قرأت
-              </button>
-            ) : (
-              partChips(stoppedAt)
-            )}
-            <button type="button" onClick={() => setStoppedAt(null)} className="inline-flex min-h-10 items-center px-2 text-sm text-muted hover:text-fg">
-              ليس الآن
-            </button>
-          </div>
         </div>
       )}
 
