@@ -9,11 +9,12 @@ export default function Footer() {
           <Logo className="h-7 w-auto" />
           رجال الأمة
         </span>
-        <nav aria-label="روابط سريعة" className="flex gap-5 font-display">
+        <nav aria-label="روابط سريعة" className="flex flex-wrap gap-x-5 gap-y-2 font-display">
           <a href="/#postList" className="text-fg-2 hover:text-accent">منشورات اليوم</a>
           <a href="/#schedule" className="text-fg-2 hover:text-accent">المقرر الأسبوعي</a>
           <Link to="/adhkar" className="text-fg-2 hover:text-accent">أذكار الصباح والمساء</Link>
           <Link to="/quran" className="text-fg-2 hover:text-accent">المصحف</Link>
+          <Link to="/misbaha" className="text-fg-2 hover:text-accent">المسبحة</Link>
         </nav>
         <span>© {new Date().getFullYear()} رجال الأمة — جميع الحقوق محفوظة</span>
       </div>
