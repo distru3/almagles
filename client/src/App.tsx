@@ -19,6 +19,7 @@ import NotificationsPage from './pages/NotificationsPage';
 import TasksPage from './pages/TasksPage';
 import AdhkarPage from './pages/AdhkarPage';
 import QuranPage from './pages/QuranPage';
+import MisbahaPage from './pages/MisbahaPage';
 import LearnPage from './pages/LearnPage';
 
 function ScrollToTop() {
@@ -73,6 +74,7 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/adhkar" element={<AdhkarPage />} />
           <Route path="/quran" element={<QuranPage />} />
+          <Route path="/misbaha" element={<MisbahaPage />} />
           <Route path="/category/:slug" element={<CategoryPage />} />
           <Route path="/post/:id" element={<PostPage />} />
           <Route path="/login" element={<Login />} />

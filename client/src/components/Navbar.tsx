@@ -97,6 +97,9 @@ export default function Navbar() {
             <NavLink to="/quran" className={navLinkClass}>
               المصحف
             </NavLink>
+            <NavLink to="/misbaha" className={navLinkClass}>
+              المسبحة
+            </NavLink>
             {user && (
               <NavLink to="/tasks" className={navLinkClass}>
                 مهامي
@@ -199,6 +202,9 @@ export default function Navbar() {
             </NavLink>
             <NavLink to="/quran" className={navLinkClass} onClick={() => setOpen(false)}>
               المصحف
+            </NavLink>
+            <NavLink to="/misbaha" className={navLinkClass} onClick={() => setOpen(false)}>
+              المسبحة
             </NavLink>
             {user && (
               <NavLink to="/tasks" className={navLinkClass} onClick={() => setOpen(false)}>
